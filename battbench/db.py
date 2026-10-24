@@ -594,6 +594,10 @@ class DB:
         self.con.executemany('UPDATE sessions SET deleted=? WHERE id=?', [(time.time(), i) for i in session_ids])
         self.con.commit()
 
+    def undelete_sessions(self, session_ids):
+        self.con.executemany('UPDATE sessions SET deleted=NULL WHERE id=?', [(i,) for i in session_ids])
+        self.con.commit()
+
     def hard_delete_sessions(self, session_ids):
         """Remove sessions with their phases for good; the readings (samples) of the slot stay."""
         for i in session_ids:
@@ -857,6 +861,10 @@ class DB:
         self.con.executemany('UPDATE batteries SET deleted=? WHERE id=?', [(time.time(), b) for b in battery_ids])
         self.con.commit()
 
+    def undelete_batteries(self, battery_ids):
+        self.con.executemany('UPDATE batteries SET deleted=NULL WHERE id=?', [(b,) for b in battery_ids])
+        self.con.commit()
+
     def hard_delete_batteries(self, battery_ids):
         """Remove for good: their sessions lose the assignment (the sessions and readings stay)."""
         for b in battery_ids:
@@ -997,6 +1005,10 @@ class DB:
     def delete_models(self, model_ids):
         """Soft delete: hidden from now on; its batteries keep their values (maker / type / capacity)."""
         self.con.executemany('UPDATE models SET deleted=? WHERE id=?', [(time.time(), m) for m in model_ids])
+        self.con.commit()
+
+    def undelete_models(self, model_ids):
+        self.con.executemany('UPDATE models SET deleted=NULL WHERE id=?', [(m,) for m in model_ids])
         self.con.commit()
 
     def hard_delete_models(self, model_ids):

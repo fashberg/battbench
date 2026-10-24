@@ -2938,6 +2938,27 @@ def delete_rows(parent, table, what, soft, hard):
     return True
 
 
+def deleted_ids(table):
+    """Ids of the selected rows that are soft-deleted entries."""
+    rows = sorted({i.row() for i in table.selectionModel().selectedRows()})
+    return [table.item(r, 0).data(Qt.UserRole) for r in rows
+            if not table.isRowHidden(r) and table.item(r, 0).data(DELETED_ROLE)]
+
+
+def undelete_rows(table, undelete):
+    """Bring the selected soft-deleted rows back. Returns True if there were any."""
+    ids = deleted_ids(table)
+    if ids:
+        undelete(ids)
+    return bool(ids)
+
+
+def update_delete_button(button, table):
+    """The Delete button turns into Undelete while only deleted entries are selected."""
+    ids = selected_ids(table)
+    button.setText(tr('Undelete') if ids and len(deleted_ids(table)) == len(ids) else tr('Delete'))
+
+
 def selected_ids(table):
     """Ids (first cell, Qt.UserRole) of the selected rows, in table order."""
     rows = sorted({i.row() for i in table.selectionModel().selectedRows()})
@@ -2953,9 +2974,10 @@ def shortcut(key, widget, fn, context):
     return sc
 
 
-def row_menu(table, edit, delete, enter=None, keys=True, extra=()):
-    """Right click on a row: Edit … (if edit is given), the extra (text, callable) / Delete; with several rows
-    selected (Ctrl / Shift) only Delete. Keys: Enter = enter (default: edit, one row selected), Del = delete.
+def row_menu(table, edit, delete, enter=None, keys=True, extra=(), undelete=None):
+    """Right click on a row: Edit … (if edit is given), the extra (text, callable) / Undelete (if deleted rows are
+    selected) / Delete; with several rows selected (Ctrl / Shift) only Undelete / Delete. Keys: Enter = enter
+    (default: edit, one row selected), Del = delete.
     keys=False: the caller handles the keys - two visible tables with the same shortcuts make them ambiguous for Qt,
     then none of them fires."""
     table.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -2975,7 +2997,13 @@ def row_menu(table, edit, delete, enter=None, keys=True, extra=()):
             menu.addAction(tr('Edit …'), edit)
         for text, fn in extra if n == 1 else ():
             menu.addAction(text, fn)
-        menu.addAction(tr('Delete') if n == 1 else tr('Delete ({})').format(n), delete)
+        gone = len(deleted_ids(table))
+        if undelete and gone:
+            menu.addAction(tr('Undelete') if gone == 1 else tr('Undelete ({})').format(gone), undelete)
+        if gone == n:
+            menu.addAction(tr('Delete for good') if n == 1 else tr('Delete for good ({})').format(n), delete)
+        else:
+            menu.addAction(tr('Delete') if n == 1 else tr('Delete ({})').format(n), delete)
         menu.exec(table.viewport().mapToGlobal(pos))
 
     table.customContextMenuRequested.connect(show)
@@ -3076,12 +3104,14 @@ class BatteryTab(QWidget):
         left = QVBoxLayout(lw)
         left.setContentsMargins(0, 0, 0, 0)
         btns = QHBoxLayout()
-        for text, fn in [(tr('New battery …'), self.add), (tr('Edit …'), self.edit), (tr('Delete'), self.delete)]:
+        for text, fn in [(tr('New battery …'), self.add), (tr('Edit …'), self.edit), (tr('Delete'), self._del_btn)]:
             b = QPushButton(text)
             b.clicked.connect(lambda _=False, fn=fn: fn())
             btns.addWidget(b)
             if fn == self.edit:
                 self.edit_btn = b
+            elif fn == self._del_btn:
+                self.del_btn = b
         btns.addSpacing(20)
         self.search = QLineEdit()
         self.search.setPlaceholderText(tr('Search (ID, maker, model, type, description) …'))
@@ -3098,7 +3128,7 @@ class BatteryTab(QWidget):
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)      # Ctrl / Shift: several, to delete
         self.table.itemSelectionChanged.connect(self._battery_picked)
         self.table.cellDoubleClicked.connect(lambda *_: self.edit())
-        row_menu(self.table, self.edit, self.delete, keys=False)
+        row_menu(self.table, self.edit, self.delete, keys=False, undelete=self.undelete)
         left.addWidget(self.table)
         self.split.addWidget(lw)
         rw = QWidget()
@@ -3114,7 +3144,7 @@ class BatteryTab(QWidget):
         # a click (or arrow key) on a session shows it at once; a click on the same row again too
         self.hist.currentCellChanged.connect(lambda r, _c, pr, _pc: self._open_hist_row(r) if r != pr else None)
         self.hist.cellClicked.connect(lambda r, _c: self._open_hist_row(r))
-        row_menu(self.hist, None, self.delete_sessions, keys=False, extra=[
+        row_menu(self.hist, None, self.delete_sessions, keys=False, undelete=self.undelete_sessions, extra=[
             (tr('Export report …'), lambda: self.export_session.emit(selected_ids(self.hist)[0]))])
         # Enter / Del: for the battery list or the history, whichever has the focus
         for key, fn in ((Qt.Key_Return, self._enter_key), (Qt.Key_Enter, self._enter_key),
@@ -3219,8 +3249,9 @@ class BatteryTab(QWidget):
         """Fill the history of the selected battery; a session selected there stays selected (refills)."""
         ids = selected_ids(self.table)
         self.edit_btn.setEnabled(len(ids) <= 1)
+        update_delete_button(self.del_btn, self.table)
         bid = ids[0] if len(ids) == 1 else None
-        b = self.db.battery(bid) if bid is not None else None
+        b = self.db.battery(bid, deleted=True) if bid is not None else None
         self.hist_title.setText('<b>' + tr('History') + (f" #{b['id']} {b['name']}</b>" if b else
                                                          '</b> ' + tr('(choose a battery)')))
         keep = selected_ids(self.hist)
@@ -3267,6 +3298,11 @@ class BatteryTab(QWidget):
             self.load()
             self.sessions_deleted.emit()
 
+    def undelete_sessions(self):
+        if undelete_rows(self.hist, self.db.undelete_sessions):
+            self.load()
+            self.sessions_deleted.emit()
+
     def _run(self, dlg):
         ok = dlg.exec()
         for _mid, bids in dlg.model_changes:             # models created / edited from inside the dialog
@@ -3292,6 +3328,16 @@ class BatteryTab(QWidget):
             self.load()
             self.changed.emit(-1)
 
+    def undelete(self):
+        if undelete_rows(self.table, self.db.undelete_batteries):
+            self.load()
+            self.changed.emit(-1)
+
+    def _del_btn(self):
+        """Delete button: Undelete while only deleted batteries are selected."""
+        ids = selected_ids(self.table)
+        self.undelete() if ids and len(deleted_ids(self.table)) == len(ids) else self.delete()
+
 
 class ModelTab(QWidget):
     """Maker / model list (add / edit / delete, search). The capacity of a model is the nominal
@@ -3304,12 +3350,14 @@ class ModelTab(QWidget):
         self.db = db
         lay = QVBoxLayout(self)
         top = QHBoxLayout()
-        for text, fn in [(tr('New model …'), self.add), (tr('Edit …'), self.edit), (tr('Delete'), self.delete)]:
+        for text, fn in [(tr('New model …'), self.add), (tr('Edit …'), self.edit), (tr('Delete'), self._del_btn)]:
             b = QPushButton(text)
             b.clicked.connect(lambda _=False, fn=fn: fn())
             top.addWidget(b)
             if fn == self.edit:
                 self.edit_btn = b
+            elif fn == self._del_btn:
+                self.del_btn = b
         top.addSpacing(20)
         self.search = QLineEdit()
         self.search.setPlaceholderText(tr('Search (maker, model, type, note) …'))
@@ -3323,11 +3371,10 @@ class ModelTab(QWidget):
         self.table.autofilter.header.desc_first = {4}
         self.table.sortByColumn(0, Qt.AscendingOrder)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)      # Ctrl / Shift: several, to delete
-        self.table.itemSelectionChanged.connect(
-            lambda: self.edit_btn.setEnabled(len(selected_ids(self.table)) <= 1))
+        self.table.itemSelectionChanged.connect(self._selection)
         self.table.cellDoubleClicked.connect(lambda *_: self.edit())
         self.table.cellClicked.connect(self._clicked)
-        row_menu(self.table, self.edit, self.delete)
+        row_menu(self.table, self.edit, self.delete, undelete=self.undelete)
         lay.addWidget(self.table)
         self.load()
 
@@ -3361,6 +3408,11 @@ class ModelTab(QWidget):
         self.table.setSortingEnabled(True)
         select_by_id(self.table, select)
         self._filter()
+        self._selection()
+
+    def _selection(self):
+        self.edit_btn.setEnabled(len(selected_ids(self.table)) <= 1)
+        update_delete_button(self.del_btn, self.table)
 
     def _matches(self, row):
         """Search field: every word in maker, model, type or note."""
@@ -3389,6 +3441,16 @@ class ModelTab(QWidget):
                        self.db.hard_delete_models):
             self.load()
             self.changed.emit([])
+
+    def undelete(self):
+        if undelete_rows(self.table, self.db.undelete_models):
+            self.load()
+            self.changed.emit([])
+
+    def _del_btn(self):
+        """Delete button: Undelete while only deleted models are selected."""
+        ids = selected_ids(self.table)
+        self.undelete() if ids and len(deleted_ids(self.table)) == len(ids) else self.delete()
 
 
 # ======================================================================= main window
@@ -4005,6 +4067,7 @@ def profile_fields():
     nickel = lambda p: p.chem in ('NiMH', 'NiCd', 'Eneloop')                       # noqa: E731
     lithium = lambda p: mc5000.CHEM[p.chem][3] > 0                                  # noqa: E731
     cycling = lambda p: p.mode in ('Cycle', 'Refresh', 'Break in')                  # noqa: E731
+    # refresh and break-in run their phases once, whatever the cycles; a break-in ignores the time limit
     return [('charge_ma', tr('Charge current'), 'mA', lambda p: p.mode != 'Discharge'),
             ('discharge_ma', tr('Discharge current'), 'mA', lambda p: p.mode != 'Charge'),
             ('capacity', tr('Capacity limit'), 'mAh', lambda p: True),
@@ -4013,13 +4076,13 @@ def profile_fields():
             ('storage_mv', tr('Storage voltage'), 'mV', lambda p: lithium(p) and p.mode == 'Storage'),
             ('charge_end_ma', tr('Charge end current'), 'mA', lambda p: lithium(p) and p.mode != 'Discharge'),
             ('discharge_end_ma', tr('Discharge end current'), 'mA', lambda p: p.mode != 'Charge'),
-            ('cycles', tr('Cycles'), '', cycling),
+            ('cycles', tr('Cycles'), '', lambda p: p.mode == 'Cycle'),
             ('rest_after_charge', tr('Rest after charging'), 'min', cycling),
             ('rest_after_discharge', tr('Rest after discharging'), 'min', cycling),
             ('delta_peak', tr('-ΔV end of charge'), 'mV', lambda p: nickel(p) and p.mode != 'Discharge'),
             ('trickle_ma', tr('Trickle current afterwards'), 'mA', lambda p: nickel(p) and p.mode != 'Discharge'),
             ('restart_mv', tr('Recharge below'), 'mV', lambda p: nickel(p) and p.mode != 'Discharge'),
-            ('timer', tr('Time limit'), 'min', lambda p: True),
+            ('timer', tr('Time limit'), 'min', lambda p: p.mode != 'Break in'),
             # sent as the SkyRC app does, but without visible effect on the charger: not shown
             ('temp_limit', tr('Temperature limit'), '°C', lambda p: False),
             ('max_time', tr('Maximum time'), 'min', lambda p: False)]
@@ -4029,26 +4092,100 @@ def field_text(attr, unit, v):
     """A value of a program field as shown: "off" for 0 where the charger has an off."""
     if attr in mc5000.OFF and v == 0:
         return tr_data('off')
+    if attr == 'timer':
+        return hours_text(v)
     return f'{v} {unit}'.strip()
 
 
 def profile_text(p: mc5000.Program):
     """Short summary, e.g. "NiMH · Cycle D>C × 2 · 1000 / 500 mA · 2500 mAh"."""
     mode = mc_mode_names().get(p.mode, p.mode)
-    if p.mode in ('Cycle', 'Refresh', 'Break in'):
-        mode += f' {p.direction} × {p.cycles}' if p.mode == 'Cycle' else f' × {p.cycles}'
-    cur = f'{p.charge_ma} mA' if p.mode == 'Charge' else f'{p.discharge_ma} mA' if p.mode == 'Discharge' else \
+    if p.mode == 'Cycle':
+        mode += f' {p.direction} × {p.cycles}'
+    cur =f'{p.charge_ma} mA' if p.mode == 'Charge' else f'{p.discharge_ma} mA' if p.mode == 'Discharge' else \
         f'{p.charge_ma} / {p.discharge_ma} mA'
     return f'{p.chem} · {mode} · {cur} · ≤ {p.capacity} mAh'
+
+
+def hours_text(minutes):
+    m = int(round(minutes))
+    return f'{m // 60}:{m % 60:02d} h'
+
+
+def profile_duration(p: mc5000.Program, mah=0):
+    """HTML: how long each charge / discharge of a program can take at most (until its capacity limit), the rests and
+    the whole task; with mah the same for a battery of that capacity (100 % in and out); and whether the time limit
+    (counted from the start, rests included) leaves enough time."""
+    gray = '<span style="color:gray">{}</span>'
+
+    def line(ph, upto):
+        names = {'C': tr('Charge'), 'D': tr('Discharge'), 'S': tr('Storage')}
+        parts = []
+        for k in 'CDS':
+            ms = [m for kk, m in ph if kk == k]
+            if ms:
+                exact = p.mode == 'Break in' and k == 'C' or not upto
+                t = names[k] + (' ' if exact else ' ≤ ') + (hours_text(ms[0]) if ms[0] is not None else '?')
+                parts.append(t + (f' × {len(ms)}' if len(ms) > 1 else ''))
+        rests = [m for k, m in ph if k == 'R']
+        if rests:
+            parts.append(tr('rests') + f' {sum(rests)} min')
+        ms = [m for _k, m in ph]
+        if None not in ms:
+            parts.append('<b>' + tr('Total') + (' ≤ ' if upto else ' ') + hours_text(sum(ms)) + '</b>')
+        return ' · '.join(parts)
+
+    total = mc5000.total_minutes(p)
+    lines = []
+    if total is None:
+        lines.append(gray.format(tr('No capacity limit: the longest duration cannot be estimated.')))
+    else:
+        lines.append(html_escape(tr('Up to the capacity limit:')) + ' ' + line(mc5000.phases(p), True))
+    nominal = mc5000.total_minutes(p, mah) if mah else None
+    if mah:
+        lines.append(html_escape(tr('Battery {} mAh (100 % in and out):').format(mah)) + ' ' +
+                     line(mc5000.phases(p, mah), False))
+    notes = []
+    cv = mc5000.CHEM[p.chem][3] > 0 and 'C' in mc5000.phase_order(p)
+    if p.mode == 'Break in':
+        notes.append(tr('Break-in: 16 h per charge and no capacity limit (the discharge is estimated from the '
+                        'capacity); the time limit does not apply.'))
+    elif cv:
+        notes.append(tr('A lithium charge can take longer: its constant-voltage end runs at a lower current.'))
+    if p.mode == 'Storage':
+        notes.append(tr('Storage charges or discharges, depending on the voltage.'))
+    lines += [gray.format(html_escape(n)) for n in notes]
+    if mah and mc5000.limit_short(p, mah):
+        lines.append(f'<span style="color:{COLORS["error"]}">' + html_escape(tr(
+            'The capacity limit ({} mAh) is less than 20 % above the battery ({} mAh): a charge may stop at the '
+            'limit before the battery is full.').format(p.capacity, mah)) + '</span>')
+    if mc5000.timer_used(p) and (total is not None or nominal is not None):
+        limit = hours_text(p.timer)
+        reserve = 1.3 if cv else 1.1                         # the constant-voltage end needs more
+        if nominal is not None and p.timer < nominal:
+            text, color = tr('The time limit ({}) is too short for this battery: it counts from the start, rests '
+                             'included, and stops the whole task.').format(limit), COLORS['error']
+        elif total is not None and p.timer < total:
+            text, color = tr('The time limit ({}) is shorter than the longest duration: it counts from the start, '
+                             'rests included, and stops the whole task.').format(limit), COLORS['idle']
+        elif p.timer < (nominal if nominal is not None else total) * reserve:
+            text, color = tr('The time limit ({}) leaves little reserve: it counts from the start, rests '
+                             'included.').format(limit), COLORS['idle']
+        else:
+            text, color = tr('The time limit ({}) is long enough.').format(limit), 'gray'
+        lines.append(f'<span style="color:{color}">{html_escape(text)}</span>')
+    return '<br>'.join(lines)
 
 
 class ProgramEditor(QWidget):
     """Form for an MC5000 program: name, battery type, task, Eneloop type, order and the values that apply to the
     task, each chosen from the values the SkyRC app offers. A new battery type, task or Eneloop type fills in the
-    app's defaults for it."""
+    app's defaults for it. slot_mah(): nominal capacity of the battery in the selected slot (0 = unknown), the
+    default battery of the duration estimate."""
 
-    def __init__(self):
+    def __init__(self, slot_mah=None):
         super().__init__()
+        self.slot_mah = slot_mah or (lambda: 0)
         self.extra = {}                       # values of the program the form does not show (kept as they are)
         right = QVBoxLayout(self)
         right.setContentsMargins(0, 0, 0, 0)
@@ -4074,6 +4211,7 @@ class ProgramEditor(QWidget):
         self.direction = QComboBox()
         self.direction.setMaximumWidth(220)
         self.direction.addItems(mc5000.DIRECTIONS)
+        self.direction.currentIndexChanged.connect(lambda _i: self._update())
         self.dir_label = QLabel(tr('Order'))
         form.addRow(self.dir_label, self.direction)
         self.fields = {}
@@ -4085,7 +4223,21 @@ class ProgramEditor(QWidget):
             lab = QLabel(label)
             form.addRow(lab, c)
             self.fields[attr] = (lab, c, unit)
+        # only for the duration estimate, not part of the program
+        self.mah = QComboBox()
+        self.mah.setMaximumWidth(160)
+        self.mah.setMaxVisibleItems(15)
+        self.mah.currentIndexChanged.connect(lambda _i: self._update())
         right.addLayout(form)
+        right.addSpacing(8)
+        right.addWidget(QLabel('<b>' + tr('Duration calculation') + '</b>'))
+        calc = QFormLayout()
+        calc.addRow(tr('Battery (for the estimate)'), self.mah)
+        right.addLayout(calc)
+        self.duration = QLabel()
+        self.duration.setWordWrap(True)
+        self.duration.setTextFormat(Qt.RichText)
+        right.addWidget(self.duration)
         self.problems = QLabel()
         self.problems.setStyleSheet(f'color: {COLORS["error"]};')
         self.problems.setWordWrap(True)
@@ -4116,7 +4268,27 @@ class ProgramEditor(QWidget):
             w.blockSignals(False)
         self._set_values(p)
 
+    def _set_mah(self, p):
+        """The battery for the estimate: the one in the selected slot, else the Eneloop type's capacity, else the
+        capacity limit (2000 mAh if off)."""
+        value = (self.slot_mah() or (mc5000.ENELOOP[p.eneloop][1] if p.chem == 'Eneloop' else p.capacity) or
+                 2000)
+        vals = list(range(100, 10001, 100))
+        if value not in vals:
+            vals = sorted(vals + [value])
+        self.mah.blockSignals(True)
+        self.mah.clear()
+        for v in vals:
+            self.mah.addItem(f'{v} mAh', v)
+        self.mah.setCurrentIndex(max(0, self.mah.findData(value)))
+        self.mah.blockSignals(False)
+
+    def refresh_mah(self):
+        self._set_mah(self.program())
+        self._update()
+
     def _set_values(self, p):
+        self._set_mah(p)
         self.extra = dict(storage_mv=p.storage_mv)
         for attr in self.fields:
             value = getattr(p, attr)
@@ -4164,6 +4336,7 @@ class ProgramEditor(QWidget):
         self.direction.setVisible(p.mode == 'Cycle')
         self.eneloop_label.setVisible(p.chem == 'Eneloop')
         self.eneloop.setVisible(p.chem == 'Eneloop')
+        self.duration.setText(profile_duration(p, self.mah.currentData() or 0))
         self.problems.setText('; '.join(tr_data(x) for x in p.problems()))
 
     def check(self, need_name=True):
@@ -4180,12 +4353,14 @@ class ProgramEditor(QWidget):
 
 class ProfileTab(QWidget):
     """Charge profiles for the SkyRC MC5000, stored in the database. Started on slots from the tiles (right
-    click); nothing goes to the charger from here."""
+    click); nothing goes to the charger from here. slot_mah(): nominal capacity of the battery in the selected
+    slot, for the duration estimate."""
 
-    def __init__(self, db: DB):
+    def __init__(self, db: DB, slot_mah=None):
         super().__init__()
         self.db = db
         self.pid = None
+        self.slot_mah = slot_mah or (lambda: 0)
         lay = QHBoxLayout(self)
         left = QVBoxLayout()
         self.list = QListWidget()
@@ -4204,7 +4379,7 @@ class ProfileTab(QWidget):
         lay.addLayout(left, 1)
 
         right = QVBoxLayout()
-        self.editor = ProgramEditor()
+        self.editor = ProgramEditor(self.slot_mah)
         right.addWidget(self.editor)
         save = QPushButton(tr('Save'))
         save.clicked.connect(self.save)
@@ -4231,6 +4406,11 @@ class ProfileTab(QWidget):
             self.list.setCurrentRow(0)
         self.show_profile(self.list.currentItem().data(Qt.UserRole) if self.list.currentItem() else None)
 
+    def showEvent(self, e):
+        """The battery of the slot selected now for the estimate."""
+        super().showEvent(e)
+        self.editor.refresh_mah()
+
     def show_profile(self, pid):
         self.pid = pid
         row = next(((n, d) for i, n, d in self.db.profiles() if i == pid), None)
@@ -4252,7 +4432,7 @@ class ProfileTab(QWidget):
         self._create(p, p.name + ' ' + tr('(copy)'))
 
     def _create(self, p, name):
-        dlg = ProfileDialog(self, 'new', p, name)
+        dlg = ProfileDialog(self, 'new', p, name, mah=self.slot_mah())
         if dlg.exec() == QDialog.Accepted:
             q = dlg.program()
             self.pid = self.db.save_profile(None, q.name, q.to_dict())
@@ -4273,7 +4453,7 @@ class ProfileDialog(QDialog):
     updates it, Clone saves a copy as a new one); 'current': the current settings of slots, kept only for their next
     start (Use), or saved as a new profile. action() tells what was chosen: 'save', 'new' or 'use'."""
 
-    def __init__(self, parent, kind, p, name='', note=''):
+    def __init__(self, parent, kind, p, name='', note='', mah=0):
         super().__init__(parent)
         self._action = None
         self.setWindowTitle({'new': tr('New profile'), 'edit': tr('Edit profile'),
@@ -4283,7 +4463,7 @@ class ProfileDialog(QDialog):
             lab = QLabel(note)
             lab.setWordWrap(True)
             lay.addWidget(lab)
-        self.editor = ProgramEditor()
+        self.editor = ProgramEditor(lambda: mah)
         self.editor.fill(p, name)
         lay.addWidget(self.editor)
         box = QDialogButtonBox(QDialogButtonBox.Cancel)
@@ -4514,9 +4694,7 @@ def session_profile_text(profile):
     mode = mc_mode_names().get(p.mode, p.mode)
     if p.mode == 'Cycle' and 'direction' in d:
         mode += f' {p.direction} × {p.cycles}'
-    elif p.mode in ('Refresh', 'Break in') and 'cycles' in d:
-        mode += f' × {p.cycles}'
-    parts = ([f'"{p.name}"'] if p.name else []) + [p.chem, mode]
+    parts =([f'"{p.name}"'] if p.name else []) + [p.chem, mode]
     if p.chem == 'Eneloop' and 'eneloop' in d:
         parts.append(tr('Eneloop type') + ' ' + mc5000.ENELOOP[p.eneloop][0])
     for attr, label, unit, shown in profile_fields():
@@ -4889,7 +5067,8 @@ class MainWindow(QMainWindow):
         self.table.autofilter.header.desc_first = {self.COLS.index('grade')}         # best first
         self.table.sortByColumn(0, Qt.DescendingOrder)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)      # Ctrl / Shift: several, to delete
-        row_menu(self.table, None, self.delete_sessions, enter=self.result.battery.setFocus, extra=[
+        row_menu(self.table, None, self.delete_sessions, enter=self.result.battery.setFocus,
+                 undelete=self.undelete_sessions, extra=[
             (tr('Export report …'), lambda: self.export_session(selected_ids(self.table)[0]))])
         self.table.currentCellChanged.connect(self._row_changed)    # click or arrow keys
         self.table.cellClicked.connect(self._row_clicked)           # same row again (e.g. after a slot view)
@@ -4909,7 +5088,7 @@ class MainWindow(QMainWindow):
         self.dtab = DeviceTab(self.db)
         self.dtab.changed.connect(self.devices_renamed)
         self.tabs.addTab(self.dtab, tr('Chargers'))
-        self.ptab = ProfileTab(self.db)
+        self.ptab = ProfileTab(self.db, lambda: self.slot_mah(self.sel))
         self.tabs.addTab(self.ptab, tr('Profiles'))
         self.stab = SettingsTab(self.db)
         self.stab.deleted_changed.connect(self.deleted_changed)
@@ -5264,6 +5443,18 @@ class MainWindow(QMainWindow):
         out.discard(None)
         return out
 
+    def slot_mah(self, key):
+        """Nominal capacity of the battery in a slot (its session's, else the battery planned for it), 0 if not
+        known."""
+        if not key:
+            return 0
+        s = self.cur.get(key)
+        if s and s.get('nominal'):
+            return s['nominal']
+        bid = self._planned(*key)
+        b = self.db.battery(bid) if bid is not None else None
+        return (b or {}).get('capacity') or 0
+
     def _planned(self, dev, slot):
         """Battery id planned for the next session in this slot, or None."""
         plan = self.db.planned_battery(dev, slot)
@@ -5574,7 +5765,8 @@ class MainWindow(QMainWindow):
 
     def new_profile(self, dev):
         """New profile with the SkyRC app's defaults, as New in the tab Profiles."""
-        dlg = ProfileDialog(self, 'new', mc5000.defaults('NiMH'), '')
+        dlg = ProfileDialog(self, 'new', mc5000.defaults('NiMH'), '',
+                            mah=self.slot_mah(self.sel if self.sel and self.sel[0] == dev else None))
         if dlg.exec() == QDialog.Accepted:
             self._store_profile(dev, None, dlg.program())
 
@@ -5583,7 +5775,8 @@ class MainWindow(QMainWindow):
         p, complete = self.current_program(dev, slots[0]) if slots else (None, True)
         if p is None:
             p, complete = mc5000.defaults('NiMH'), True
-        dlg = ProfileDialog(self, 'new', p, '', '' if complete else self._partly_known())
+        dlg = ProfileDialog(self, 'new', p, '', '' if complete else self._partly_known(),
+                            mah=self.slot_mah((dev, slots[0]) if slots else None))
         if dlg.exec() == QDialog.Accepted:
             self._store_profile(dev, None, dlg.program())
 
@@ -5601,7 +5794,7 @@ class MainWindow(QMainWindow):
                 ', '.join(str(s + 1) for s in slots))
             if not complete:
                 note += ' ' + self._partly_known()
-            dlg = ProfileDialog(self, 'current', p, '', note)
+            dlg = ProfileDialog(self, 'current', p, '', note, mah=self.slot_mah((dev, slots[0])))
             if dlg.exec() != QDialog.Accepted:
                 return
             if dlg.action() == 'use':
@@ -5616,7 +5809,8 @@ class MainWindow(QMainWindow):
         row = next(((n, d) for i, n, d in self.db.profiles() if i == sel), None)
         if row is None:
             return
-        dlg = ProfileDialog(self, 'edit', mc5000.Program.from_dict(row[1]), row[0])
+        dlg = ProfileDialog(self, 'edit', mc5000.Program.from_dict(row[1]), row[0],
+                            mah=self.slot_mah((dev, slots[0]) if slots else None))
         if dlg.exec() == QDialog.Accepted:
             self._store_profile(dev, sel if dlg.action() == 'save' else None, dlg.program())
 
@@ -5850,6 +6044,11 @@ class MainWindow(QMainWindow):
         """Selected sessions: soft delete (already deleted ones for good)."""
         if delete_rows(self, self.table, (tr('session'), tr('sessions')), self.db.delete_sessions,
                        self.db.hard_delete_sessions):
+            self.load_tables()
+            self.stab.refresh_stats()
+
+    def undelete_sessions(self):
+        if undelete_rows(self.table, self.db.undelete_sessions):
             self.load_tables()
             self.stab.refresh_stats()
 

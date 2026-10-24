@@ -132,6 +132,78 @@ class Program:
         return p
 
 
+BREAK_IN_CHARGE_MIN = 16 * 60       # a break-in charge ends after 16 h of charging, not by capacity
+
+
+def phase_order(p: Program) -> str:
+    """The charge (C) and discharge (D) phases of the task in the order the charger runs them; S = storage (charge or
+    discharge, depending on the voltage). A cycle counts one cycle per C>D (D>C) pair, C>D>C and D>C>D add the first
+    phase once more: C>D>C x 2 = CDCDC. Refresh always runs C>D>C once and break-in D>C>D (C>D>C if that order is
+    set), whatever the cycles."""
+    if p.mode == 'Charge':
+        return 'C'
+    if p.mode == 'Discharge':
+        return 'D'
+    if p.mode == 'Storage':
+        return 'S'
+    if p.mode == 'Refresh':
+        return 'CDC'
+    if p.mode == 'Break in':
+        return 'CDC' if p.direction == 'C>D>C' else 'DCD'
+    pair = 'CD' if p.direction.startswith('C') else 'DC'
+    if p.direction in ('C>D>C', 'D>C>D'):
+        return pair[0] + pair[::-1] * p.cycles
+    return pair * p.cycles
+
+
+def phases(p: Program, mah=0):
+    """[(kind, minutes)] of the task: kind 'C', 'D', 'S' (as phase_order) or 'R' (rest between two phases, after a
+    charge rest_after_charge, after a discharge rest_after_discharge). Minutes of a phase = the longest it can take
+    at its current before the capacity limit stops the task (120 % of it for Eneloop), None without a limit; with
+    mah = a battery's capacity: the time to put in / take out exactly that. A lithium charge can take longer (its
+    constant-voltage end runs at a lower current). Break-in: 16 h per charge and no capacity limit at all, its
+    discharge is estimated from the capacity."""
+    limit = mah or p.capacity * (1.2 if p.chem == 'Eneloop' else 1)
+
+    def mins(ma, cap=limit):
+        return cap * 60 / ma if cap and ma > 0 else None
+    out = []
+    order = phase_order(p)
+    for i, k in enumerate(order):
+        if k == 'S':
+            a, b = mins(p.charge_ma), mins(p.discharge_ma)
+            m = max(a, b) if a is not None and b is not None else None
+        elif p.mode == 'Break in':
+            m = BREAK_IN_CHARGE_MIN if k == 'C' else mins(p.discharge_ma, mah or p.capacity)
+        else:
+            m = mins(p.charge_ma if k == 'C' else p.discharge_ma)
+        out.append((k, m))
+        if i < len(order) - 1:
+            out.append(('R', p.rest_after_charge if k == 'C' else p.rest_after_discharge))
+    return out
+
+
+def total_minutes(p: Program, mah=0):
+    """The longest the whole task can take (phases and rests), None without a capacity limit; with mah: the time
+    for a battery of that capacity (100 % in and out)."""
+    ms = [m for _k, m in phases(p, mah)]
+    return None if None in ms else sum(ms)
+
+
+def limit_short(p: Program, mah) -> bool:
+    """The capacity limit is less than 20 % above a battery of mah: a charge (which puts in more than it takes out)
+    may stop at the limit. The charger applies 120 % of the limit for Eneloop; a break-in has none."""
+    has_charge = any(k in 'CS' for k in phase_order(p))
+    return (bool(p.capacity) and has_charge and p.mode != 'Break in' and
+            p.capacity * (1.2 if p.chem == 'Eneloop' else 1) < 1.2 * mah)
+
+
+def timer_used(p: Program) -> bool:
+    """The time limit applies: it counts from the start of the task, rests included, and stops the whole task. A
+    break-in ignores it."""
+    return p.timer > 0 and p.mode != 'Break in'
+
+
 def defaults(chem: str, mode='Charge', eneloop=0) -> Program:
     """A program with the SkyRC app's defaults for battery type, task and (Eneloop) type: capacity limit and
     currents by type, 0.1 C / 0.2 C for a break-in; voltages of the type, 100 mA end currents, 10 min rests, one

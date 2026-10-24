@@ -544,6 +544,22 @@
         <translation>Ø Entl. mA</translation>
     </message>
     <message>
+        <source>Undelete</source>
+        <translation>Wiederherstellen</translation>
+    </message>
+    <message>
+        <source>Undelete ({})</source>
+        <translation>Wiederherstellen ({})</translation>
+    </message>
+    <message>
+        <source>Delete for good</source>
+        <translation>Endgültig löschen</translation>
+    </message>
+    <message>
+        <source>Delete for good ({})</source>
+        <translation>Endgültig löschen ({})</translation>
+    </message>
+    <message>
         <source>Status (charging / discharging / pause / done / error), operation, battery type, voltage, current, mAh, time, temperature, internal resistance. MC5000: start / stop with profiles, charger settings, Bluetooth pause (over Bluetooth or a BattBench-ESP). MC3000: read only.</source>
         <translation>Status (lädt / entlädt / Pause / fertig / Fehler), Betriebsart, Akkutyp, Spannung, Strom, mAh, Zeit, Temperatur, Innenwiderstand. MC5000: Start / Stopp mit Profilen, Geräteeinstellungen, Bluetooth-Pause (über Bluetooth oder ein BattBench-ESP). MC3000: nur lesen.</translation>
     </message>
@@ -568,8 +584,40 @@
         <translation>Zeitgrenze</translation>
     </message>
     <message>
+        <source>rests</source>
+        <translation>Pausen</translation>
+    </message>
+    <message>
+        <source>Total</source>
+        <translation>Gesamt</translation>
+    </message>
+    <message>
+        <source>Break-in: 16 h per charge and no capacity limit (the discharge is estimated from the capacity); the time limit does not apply.</source>
+        <translation>Formieren: 16 h je Ladung und keine Kapazitätsgrenze (das Entladen ist aus der Kapazität geschätzt); die Zeitgrenze gilt nicht.</translation>
+    </message>
+    <message>
+        <source>A lithium charge can take longer: its constant-voltage end runs at a lower current.</source>
+        <translation>Eine Lithium-Ladung kann länger dauern: am Ende (Konstantspannung) fließt weniger Strom.</translation>
+    </message>
+    <message>
+        <source>Storage charges or discharges, depending on the voltage.</source>
+        <translation>Lagern lädt oder entlädt, je nach Spannung.</translation>
+    </message>
+    <message>
+        <source>The time limit ({}) leaves little reserve: it counts from the start, rests included.</source>
+        <translation>Die Zeitgrenze ({}) lässt wenig Reserve: sie zählt ab dem Start, Pausen eingeschlossen.</translation>
+    </message>
+    <message>
+        <source>The time limit ({}) is long enough.</source>
+        <translation>Die Zeitgrenze ({}) reicht.</translation>
+    </message>
+    <message>
         <source>Eneloop type</source>
         <translation>Eneloop-Typ</translation>
+    </message>
+    <message>
+        <source>Duration calculation</source>
+        <translation>Berechnung der Dauer</translation>
     </message>
     <message>
         <source>Edit profile</source>
@@ -1446,6 +1494,34 @@
     <message>
         <source>Maximum time</source>
         <translation>Höchstdauer</translation>
+    </message>
+    <message>
+        <source>No capacity limit: the longest duration cannot be estimated.</source>
+        <translation>Keine Kapazitätsgrenze: die längste Dauer lässt sich nicht abschätzen.</translation>
+    </message>
+    <message>
+        <source>Up to the capacity limit:</source>
+        <translation>Bis zur Kapazitätsgrenze:</translation>
+    </message>
+    <message>
+        <source>Battery {} mAh (100 % in and out):</source>
+        <translation>Akku {} mAh (100 % rein und raus):</translation>
+    </message>
+    <message>
+        <source>The capacity limit ({} mAh) is less than 20 % above the battery ({} mAh): a charge may stop at the limit before the battery is full.</source>
+        <translation>Die Kapazitätsgrenze ({} mAh) liegt weniger als 20 % über dem Akku ({} mAh): eine Ladung kann an der Grenze enden, bevor der Akku voll ist.</translation>
+    </message>
+    <message>
+        <source>The time limit ({}) is too short for this battery: it counts from the start, rests included, and stops the whole task.</source>
+        <translation>Die Zeitgrenze ({}) ist für diesen Akku zu kurz: sie zählt ab dem Start, Pausen eingeschlossen, und beendet den ganzen Vorgang.</translation>
+    </message>
+    <message>
+        <source>The time limit ({}) is shorter than the longest duration: it counts from the start, rests included, and stops the whole task.</source>
+        <translation>Die Zeitgrenze ({}) ist kürzer als die längste Dauer: sie zählt ab dem Start, Pausen eingeschlossen, und beendet den ganzen Vorgang.</translation>
+    </message>
+    <message>
+        <source>Battery (for the estimate)</source>
+        <translation>Akku (zum Rechnen)</translation>
     </message>
     <message>
         <source>New</source>

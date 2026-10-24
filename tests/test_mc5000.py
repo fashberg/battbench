@@ -150,5 +150,46 @@ class Status(unittest.TestCase):
         self.assertFalse(mc5000.same(a, Program(name='a', chem='NiMH', cycles=3)))
 
 
+class Duration(unittest.TestCase):
+    def test_order(self):
+        cyc = lambda d, n: mc5000.phase_order(Program(mode='Cycle', direction=d, cycles=n))  # noqa: E731
+        self.assertEqual(cyc('C>D', 2), 'CDCD')
+        self.assertEqual(cyc('D>C', 1), 'DC')
+        self.assertEqual(cyc('C>D>C', 2), 'CDCDC')
+        self.assertEqual(cyc('D>C>D', 1), 'DCD')
+        self.assertEqual(mc5000.phase_order(Program(mode='Refresh', cycles=3)), 'CDC')
+        self.assertEqual(mc5000.phase_order(Program(mode='Break in')), 'DCD')
+        self.assertEqual(mc5000.phase_order(Program(mode='Break in', direction='C>D>C')), 'CDC')
+
+    def test_phases(self):
+        p = Program(mode='Cycle', direction='C>D>C', cycles=2, charge_ma=1000, discharge_ma=500, capacity=2500,
+                    rest_after_charge=10, rest_after_discharge=20)
+        self.assertEqual(mc5000.phases(p), [('C', 150), ('R', 10), ('D', 300), ('R', 20), ('C', 150), ('R', 10),
+                                            ('D', 300), ('R', 20), ('C', 150)])
+        self.assertEqual(mc5000.total_minutes(p), 3 * 150 + 2 * 300 + 60)
+        self.assertEqual(mc5000.total_minutes(Program(mode='Charge', chem='Eneloop', capacity=2000,
+                                                      charge_ma=1000)), 144)       # limit 120 %
+        self.assertIsNone(mc5000.total_minutes(Program(mode='Charge', capacity=0)))
+        brk = Program(mode='Break in', charge_ma=200, discharge_ma=400, capacity=2000, rest_after_charge=10,
+                      rest_after_discharge=10, timer=600)
+        self.assertEqual(mc5000.total_minutes(brk), 300 + 960 + 300 + 20)
+        self.assertFalse(mc5000.timer_used(brk))
+        self.assertTrue(mc5000.timer_used(Program(mode='Cycle', timer=600)))
+
+    def test_battery(self):                 # 100 % in and out of a battery of 2000 mAh
+        p = Program(mode='Cycle', direction='C>D', cycles=1, charge_ma=1000, discharge_ma=500, capacity=2500,
+                    rest_after_charge=10)
+        self.assertEqual(mc5000.phases(p, 2000), [('C', 120), ('R', 10), ('D', 240)])
+        self.assertEqual(mc5000.total_minutes(Program(mode='Charge', capacity=0, charge_ma=1000), 2000), 120)
+
+    def test_limit_short(self):
+        self.assertTrue(mc5000.limit_short(Program(mode='Charge', capacity=2300), 2000))
+        self.assertFalse(mc5000.limit_short(Program(mode='Charge', capacity=2400), 2000))
+        self.assertFalse(mc5000.limit_short(Program(mode='Charge', capacity=0), 2000))
+        self.assertFalse(mc5000.limit_short(Program(mode='Discharge', capacity=2000), 2000))
+        self.assertFalse(mc5000.limit_short(Program(mode='Charge', chem='Eneloop', capacity=2000), 2000))
+        self.assertFalse(mc5000.limit_short(Program(mode='Break in', capacity=2000), 2000))
+
+
 if __name__ == '__main__':
     unittest.main()

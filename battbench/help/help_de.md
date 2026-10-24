@@ -197,6 +197,13 @@ Diagramm, Details, ein Diagramm für jede Lade-/Entladephase und die Erläuterun
    Schächte mit ihrem eigenen Programm neu zu starten – oder *Stoppen*. BattBench fragt vorher; ein laufender Vorgang
    im Schacht wird ersetzt und beginnt von vorn.
 
+- Unter den Werten zeigt das Profil, wie lange jedes Laden und Entladen höchstens dauern kann – mit seinem Strom
+  bis zur Kapazitätsgrenze –, die Pausen und den ganzen Vorgang, und dasselbe für einen Akku der Kapazität aus
+  *Akku (zum Rechnen)* (100 % rein und raus; vorbelegt mit der Nennkapazität des Akkus im gewählten Schacht). Es
+  warnt, wenn die Kapazitätsgrenze weniger als 20 % über diesem Akku liegt und wenn die **Zeitgrenze** zu knapp ist:
+  Das Ladegerät zählt sie ab dem Start des Vorgangs, Pausen eingeschlossen, und beendet bei Ablauf den ganzen
+  Vorgang (auch einen Zyklus). Auffrischen läuft immer einmal Laden > Entladen > Laden; Formieren lädt 16 h und
+  ignoriert Zeit- und Kapazitätsgrenze.
 - Das Feld zeigt, was in den gewählten Schächten mit welchem Profil läuft. Bei Vorgängen, die BattBench nicht selbst
   gestartet hat, zeigt es, was das Ladegerät meldet (Typ, Vorgang, Ströme), und die passenden Profile.
 - Das Zahnrad im Feld öffnet die Einstellungen des Ladegeräts (Töne, Licht, Bildschirm-Timeout) und seine

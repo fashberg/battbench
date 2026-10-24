@@ -192,6 +192,13 @@ the app's language or another one.
    again with their own program – or *Stop*. BattBench asks first; a task running in a slot is replaced and starts
    from zero.
 
+- Below the values the profile shows how long each charge and discharge can take at most – at its current until
+  the capacity limit stops it – the rests and the whole task, and the same for a battery of the capacity chosen
+  in *Battery (for the estimate)* (100 % in and out; preset to the nominal capacity of the battery in the selected
+  slot). It warns when the capacity limit is less than 20 % above that battery, and when the **time limit** is too
+  short: the charger counts it from the start of the task, rests included, and stops the whole task (also a cycle)
+  when it runs out. Refresh always runs charge > discharge > charge once; a break-in charges 16 h and ignores time limit and
+  capacity limit.
 - The panel shows what runs in the chosen slots and with which profile. For tasks BattBench did not start it shows
   what the charger reports (type, task, currents) and the profiles that fit.
 - The gear in the panel opens the charger's settings (sounds, backlight, screen timeout) and its **Bluetooth**: the
