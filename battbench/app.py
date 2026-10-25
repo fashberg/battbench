@@ -2079,6 +2079,7 @@ class SearchCombo(EditCombo):
         self.setCurrentIndex(row)
         self.setEditText(self.itemText(row))
         self.lineEdit().selectAll()
+        self.comp.popup().hide()          # else it stays open after Enter and takes Left / Right (slot switching)
 
     def _number_match(self):
         """Only a number typed ("32" or "#32"): the match whose text starts with "#32 "."""
@@ -4429,7 +4430,7 @@ class ProfileTab(QWidget):
 
     def copy(self):
         p = self.editor.program()
-        self._create(p, p.name + ' ' + tr('(copy)'))
+        self._create(p, copy_name(p.name, [n for _i, n, _d in self.db.profiles()]))
 
     def _create(self, p, name):
         dlg = ProfileDialog(self, 'new', p, name, mah=self.slot_mah())
@@ -4448,14 +4449,36 @@ class ProfileTab(QWidget):
             self.load()
 
 
+def copy_name(name, names):
+    """Name for a copy of the profile name: "<name> Copy", else "<name> Copy 2", 3 … (the first one not in names);
+    a copy of a copy counts on from its original's name."""
+    one, more = tr('{} Copy'), tr('{} Copy {}')
+    for fmt, tail in ((more, r'(\d+)'), (one, '')):
+        pat = re.escape(fmt).replace(r'\{\}', '(.+)', 1).replace(r'\{\}', tail, 1)
+        m = re.fullmatch(pat, name)
+        if m:
+            name = m.group(1)
+            break
+    names = set(names)
+    cand, n = one.format(name), 1
+    while cand in names:
+        n += 1
+        cand = more.format(name, n)
+    return cand
+
+
 class ProfileDialog(QDialog):
     """Edit an MC5000 program in a dialog. kind 'new': a new profile (Save creates it); 'edit': a saved profile (Save
-    updates it, Clone saves a copy as a new one); 'current': the current settings of slots, kept only for their next
-    start (Use), or saved as a new profile. action() tells what was chosen: 'save', 'new' or 'use'."""
+    updates it, Clone turns the dialog into a new profile named "<name> Copy", saved only with its Save);
+    'current': the current settings of slots, kept only for their next start (Use), or saved as a new profile.
+    action() tells what was chosen: 'save', 'new' or 'use'. names: the names of the stored profiles (for Clone)."""
 
-    def __init__(self, parent, kind, p, name='', note='', mah=0):
+    WIDEN = 1.5                               # wider than the form needs: room for long names
+
+    def __init__(self, parent, kind, p, name='', note='', mah=0, names=()):
         super().__init__(parent)
         self._action = None
+        self.names = names
         self.setWindowTitle({'new': tr('New profile'), 'edit': tr('Edit profile'),
                              'current': tr('Current settings')}[kind])
         lay = QVBoxLayout(self)
@@ -4466,15 +4489,30 @@ class ProfileDialog(QDialog):
         self.editor = ProgramEditor(lambda: mah)
         self.editor.fill(p, name)
         lay.addWidget(self.editor)
-        box = QDialogButtonBox(QDialogButtonBox.Cancel)
+        self.box = box = QDialogButtonBox(QDialogButtonBox.Cancel)
         buttons = {'new': [(tr('Save as new profile'), 'new')],
-                   'edit': [(tr('Save'), 'save'), (tr('Clone'), 'new')],
+                   'edit': [(tr('Save'), 'save'), (tr('Clone'), 'clone')],
                    'current': [(tr('Use'), 'use'), (tr('Create new profile'), 'new')]}[kind]
         for text, action in buttons:
             b = box.addButton(text, QDialogButtonBox.ActionRole)
-            b.clicked.connect(lambda _c=False, a=action: self._done(a))
+            b.clicked.connect(lambda _c=False, a=action: self._clone() if a == 'clone' else self._done(a))
         box.rejected.connect(self.reject)
         lay.addWidget(box)
+        hint = self.sizeHint()
+        self.resize(int(hint.width() * self.WIDEN), hint.height())
+
+    def _clone(self):
+        """Go on as a new profile: the copy's name, the buttons of a new one; nothing saved yet."""
+        self.setWindowTitle(tr('New profile'))
+        self.editor.name.setText(copy_name(self.editor.name.text().strip(), self.names))
+        for b in self.box.buttons():
+            if self.box.buttonRole(b) == QDialogButtonBox.ActionRole:
+                self.box.removeButton(b)
+                b.deleteLater()
+        b = self.box.addButton(tr('Save as new profile'), QDialogButtonBox.ActionRole)
+        b.clicked.connect(lambda _c=False: self._done('new'))
+        self.editor.name.setFocus()
+        self.editor.name.selectAll()
 
     def _done(self, action):
         if self.editor.check(need_name=action != 'use'):
@@ -5505,9 +5543,13 @@ class MainWindow(QMainWindow):
         slot = 0 if cur is None else cur + step
         if not 0 <= slot < len(row['tiles']):
             return True                   # at the end: swallow the key anyway (no jumping table columns)
+        prev = QApplication.focusWidget()
         self._tile_clicked((self.shown_dev, slot))
-        # type right away: the model (or a battery number) without a battery, else another battery
+        # type right away: the field that had the focus, else the model (or a battery number) without a battery,
+        # else another battery
         field = self.result.model if self.result.battery.currentData() is None else self.result.battery
+        if prev in (self.result.model, self.result.battery) and prev.isEnabled():
+            field = prev
         if field.isEnabled():
             field.setFocus(Qt.ShortcutFocusReason)
         return True
@@ -5810,7 +5852,8 @@ class MainWindow(QMainWindow):
         if row is None:
             return
         dlg = ProfileDialog(self, 'edit', mc5000.Program.from_dict(row[1]), row[0],
-                            mah=self.slot_mah((dev, slots[0]) if slots else None))
+                            mah=self.slot_mah((dev, slots[0]) if slots else None),
+                            names=[n for _i, n, _d in self.db.profiles()])
         if dlg.exec() == QDialog.Accepted:
             self._store_profile(dev, sel if dlg.action() == 'save' else None, dlg.program())
 

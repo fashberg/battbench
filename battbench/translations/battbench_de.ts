@@ -620,6 +620,14 @@
         <translation>Berechnung der Dauer</translation>
     </message>
     <message>
+        <source>{} Copy</source>
+        <translation>{} Kopie</translation>
+    </message>
+    <message>
+        <source>{} Copy {}</source>
+        <translation>{} Kopie {}</translation>
+    </message>
+    <message>
         <source>Edit profile</source>
         <translation>Profil bearbeiten</translation>
     </message>
@@ -1558,10 +1566,6 @@
     <message>
         <source>New profile</source>
         <translation>Neues Profil</translation>
-    </message>
-    <message>
-        <source>(copy)</source>
-        <translation>(Kopie)</translation>
     </message>
     <message>
         <source>Delete the profile &quot;{}&quot;?</source>
