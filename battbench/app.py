@@ -4142,7 +4142,6 @@ def profile_duration(p: mc5000.Program, mah=0):
         lines.append(gray.format(tr('No capacity limit: the longest duration cannot be estimated.')))
     else:
         lines.append(html_escape(tr('Up to the capacity limit:')) + ' ' + line(mc5000.phases(p), True))
-    nominal = mc5000.total_minutes(p, mah) if mah else None
     if mah:
         lines.append(html_escape(tr('Battery {} mAh (100 % in and out):').format(mah)) + ' ' +
                      line(mc5000.phases(p, mah), False))
@@ -4156,26 +4155,47 @@ def profile_duration(p: mc5000.Program, mah=0):
     if p.mode == 'Storage':
         notes.append(tr('Storage charges or discharges, depending on the voltage.'))
     lines += [gray.format(html_escape(n)) for n in notes]
-    if mah and mc5000.limit_short(p, mah):
-        lines.append(f'<span style="color:{COLORS["error"]}">' + html_escape(tr(
-            'The capacity limit ({} mAh) is less than 20 % above the battery ({} mAh): a charge may stop at the '
-            'limit before the battery is full.').format(p.capacity, mah)) + '</span>')
-    if mc5000.timer_used(p) and (total is not None or nominal is not None):
-        limit = hours_text(p.timer)
-        reserve = 1.3 if cv else 1.1                         # the constant-voltage end needs more
-        if nominal is not None and p.timer < nominal:
-            text, color = tr('The time limit ({}) is too short for this battery: it counts from the start, rests '
-                             'included, and stops the whole task.').format(limit), COLORS['error']
-        elif total is not None and p.timer < total:
-            text, color = tr('The time limit ({}) is shorter than the longest duration: it counts from the start, '
-                             'rests included, and stops the whole task.').format(limit), COLORS['idle']
-        elif p.timer < (nominal if nominal is not None else total) * reserve:
-            text, color = tr('The time limit ({}) leaves little reserve: it counts from the start, rests '
-                             'included.').format(limit), COLORS['idle']
-        else:
-            text, color = tr('The time limit ({}) is long enough.').format(limit), 'gray'
-        lines.append(f'<span style="color:{color}">{html_escape(text)}</span>')
+    if mc5000.time_state(p, mah) == 'ok':                    # else a warning of its own (time_warning)
+        lines.append(gray.format(html_escape(tr('The time limit ({}) is long enough.').format(hours_text(p.timer)))))
     return '<br>'.join(lines)
+
+
+def time_warning(p: mc5000.Program, mah=0):
+    """(text, color) if the time limit is too short or leaves little reserve, else ('', '')."""
+    state = mc5000.time_state(p, mah)
+    limit = hours_text(p.timer)
+    if state == 'short':
+        return tr('The time limit ({}) is too short for this battery: it counts from the start, rests '
+                  'included, and stops the whole task.').format(limit), COLORS['error']
+    if state == 'below max':
+        return tr('The time limit ({}) is shorter than the longest duration: it counts from the start, '
+                  'rests included, and stops the whole task.').format(limit), COLORS['idle']
+    if state == 'tight':
+        return tr('The time limit ({}) leaves little reserve: it counts from the start, rests '
+                  'included.').format(limit), COLORS['idle']
+    return '', ''
+
+
+class FixRow(QWidget):
+    """A warning with a small button "Fix" that corrects it (tool tip: what it sets); hidden without a text."""
+
+    def __init__(self, fix):
+        super().__init__()
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.text = QLabel()
+        self.text.setWordWrap(True)
+        row.addWidget(self.text, 1, Qt.AlignVCenter)
+        self.button = QToolButton()
+        self.button.setText(tr('Fix'))
+        self.button.clicked.connect(lambda: fix())
+        row.addWidget(self.button, 0, Qt.AlignVCenter)
+
+    def show_warning(self, text, tip='', color=''):
+        self.text.setText(text)
+        self.text.setStyleSheet(f'color: {color or COLORS["error"]};')
+        self.button.setToolTip(tip)
+        self.setVisible(bool(text))
 
 
 class ProgramEditor(QWidget):
@@ -4183,6 +4203,7 @@ class ProgramEditor(QWidget):
     task, each chosen from the values the SkyRC app offers. A new battery type, task or Eneloop type fills in the
     app's defaults for it. slot_mah(): nominal capacity of the battery in the selected slot (0 = unknown), the
     default battery of the duration estimate."""
+    changed = Signal()
 
     def __init__(self, slot_mah=None):
         super().__init__()
@@ -4239,10 +4260,11 @@ class ProgramEditor(QWidget):
         self.duration.setWordWrap(True)
         self.duration.setTextFormat(Qt.RichText)
         right.addWidget(self.duration)
-        self.problems = QLabel()
-        self.problems.setStyleSheet(f'color: {COLORS["error"]};')
-        self.problems.setWordWrap(True)
-        right.addWidget(self.problems)
+        self.limit_row = FixRow(self._fix_limit)
+        self.time_row = FixRow(self._fix_time)
+        self.problem_row = FixRow(self._fix_problems)
+        for w in (self.limit_row, self.time_row, self.problem_row):
+            right.addWidget(w)
 
     def _set_choices(self, attr, chem, value):
         """The app's values for this field and battery type; a stored value outside them is kept as a choice."""
@@ -4271,9 +4293,9 @@ class ProgramEditor(QWidget):
 
     def _set_mah(self, p):
         """The battery for the estimate: the one in the selected slot, else the Eneloop type's capacity, else the
-        capacity limit (2000 mAh if off)."""
-        value = (self.slot_mah() or (mc5000.ENELOOP[p.eneloop][1] if p.chem == 'Eneloop' else p.capacity) or
-                 2000)
+        largest one the capacity limit leaves 20 % for (2000 mAh if off)."""
+        value = (self.slot_mah() or (mc5000.ENELOOP[p.eneloop][1] if p.chem == 'Eneloop' else
+                                     p.capacity * 10 // 1200 * 100) or 2000)
         vals = list(range(100, 10001, 100))
         if value not in vals:
             vals = sorted(vals + [value])
@@ -4337,8 +4359,43 @@ class ProgramEditor(QWidget):
         self.direction.setVisible(p.mode == 'Cycle')
         self.eneloop_label.setVisible(p.chem == 'Eneloop')
         self.eneloop.setVisible(p.chem == 'Eneloop')
-        self.duration.setText(profile_duration(p, self.mah.currentData() or 0))
-        self.problems.setText('; '.join(tr_data(x) for x in p.problems()))
+        mah = self.mah.currentData() or 0
+        self.duration.setText(profile_duration(p, mah))
+        text = tip = ''
+        if mah and mc5000.limit_short(p, mah):
+            text = tr('The capacity limit ({} mAh) is less than 20 % above the battery ({} mAh): a charge may stop at '
+                      'the limit before the battery is full.').format(p.capacity, mah)
+            tip = tr('Set the capacity limit to {} mAh').format(mc5000.enough_limit(p, mah))
+        self.limit_row.show_warning(text, tip)
+        text, color = time_warning(p, mah)
+        t = mc5000.enough_time(p, mah) if text else 0
+        self.time_row.show_warning(text, tr('Set the time limit to {}').format(hours_text(t)) if t else
+                                   tr('Switch the time limit off: the longest one is too short'), color)
+        labels = {attr: (label, unit) for attr, label, unit, _shown in profile_fields()}
+        self.problem_row.show_warning(
+            '; '.join(tr_data(x) for x in p.problems()),
+            '\n'.join(f'{labels[a][0]}: {field_text(a, labels[a][1], v)}' for a, v in self._corrections(p).items()))
+        self.changed.emit()
+
+    def _fix(self, **values):
+        """Set these fields (saved only with the program)."""
+        for attr, value in values.items():
+            self._set_choices(attr, self.chem.currentText(), value)
+        self._update()
+
+    def _fix_limit(self):
+        self._fix(capacity=mc5000.enough_limit(self.program(), self.mah.currentData() or 0))
+
+    def _fix_time(self):
+        self._fix(timer=mc5000.enough_time(self.program(), self.mah.currentData() or 0))
+
+    def _fix_problems(self):
+        self._fix(**self._corrections(self.program()))
+
+    def _corrections(self, p):
+        """{field: value} that solve the program's problems."""
+        q = mc5000.fixed(p)
+        return {a: getattr(q, a) for a in self.fields if getattr(q, a) != getattr(p, a)}
 
     def check(self, need_name=True):
         """The program if it can be used (and saved: with a name), else None after telling why."""
@@ -4473,7 +4530,7 @@ class ProfileDialog(QDialog):
     'current': the current settings of slots, kept only for their next start (Use), or saved as a new profile.
     action() tells what was chosen: 'save', 'new' or 'use'. names: the names of the stored profiles (for Clone)."""
 
-    WIDEN = 1.5                               # wider than the form needs: room for long names
+    MIN_WIDTH = 600                           # room for long names and the warnings
 
     def __init__(self, parent, kind, p, name='', note='', mah=0, names=()):
         super().__init__(parent)
@@ -4498,8 +4555,17 @@ class ProfileDialog(QDialog):
             b.clicked.connect(lambda _c=False, a=action: self._clone() if a == 'clone' else self._done(a))
         box.rejected.connect(self.reject)
         lay.addWidget(box)
-        hint = self.sizeHint()
-        self.resize(int(hint.width() * self.WIDEN), hint.height())
+        self.setMinimumWidth(max(self.MIN_WIDTH, self.sizeHint().width()))
+        self.resize(self.minimumWidth(), self.sizeHint().height())
+        self.editor.changed.connect(lambda: QTimer.singleShot(0, self, self._grow))
+        self._grow()
+
+    def _grow(self):
+        """Higher if warnings or fields that appeared need more room (wrapped texts: depends on the width)."""
+        self.layout().activate()
+        need = self.layout().totalHeightForWidth(self.width())
+        if need > self.height():
+            self.resize(self.width(), need)
 
     def _clone(self):
         """Go on as a new profile: the copy's name, the buttons of a new one; nothing saved yet."""

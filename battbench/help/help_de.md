@@ -203,7 +203,8 @@ Diagramm, Details, ein Diagramm für jede Lade-/Entladephase und die Erläuterun
   warnt, wenn die Kapazitätsgrenze weniger als 20 % über diesem Akku liegt und wenn die **Zeitgrenze** zu knapp ist:
   Das Ladegerät zählt sie ab dem Start des Vorgangs, Pausen eingeschlossen, und beendet bei Ablauf den ganzen
   Vorgang (auch einen Zyklus). Auffrischen läuft immer einmal Laden > Entladen > Laden; Formieren lädt 16 h und
-  ignoriert Zeit- und Kapazitätsgrenze.
+  ignoriert Zeit- und Kapazitätsgrenze. Der Knopf *Korrigieren* neben einer Warnung, auch bei Werten, die das Ladegerät
+  nicht annehmen würde, setzt einen passenden Wert (welchen, zeigt der Tooltip); dauerhaft wird er mit *Speichern*.
 - Das Feld zeigt, was in den gewählten Schächten mit welchem Profil läuft. Bei Vorgängen, die BattBench nicht selbst
   gestartet hat, zeigt es, was das Ladegerät meldet (Typ, Vorgang, Ströme), und die passenden Profile.
 - Das Zahnrad im Feld öffnet die Einstellungen des Ladegeräts (Töne, Licht, Bildschirm-Timeout) und seine

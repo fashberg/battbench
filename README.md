@@ -324,7 +324,8 @@ the app's language or another one.
   slot). It warns when the capacity limit is less than 20 % above that battery, and when the **time limit** is too
   short: the charger counts it from the start of the task, rests included, and stops the whole task (also a cycle)
   when it runs out. Refresh always runs charge > discharge > charge once; a break-in charges 16 h and ignores time limit and
-  capacity limit.
+  capacity limit. The button *Fix* next to a warning, also next to values the charger would not take, sets a fitting
+  value (its tool tip shows which); it is kept with *Save*.
 - The panel shows what runs in the chosen slots and with which profile. For tasks BattBench did not start it shows
   what the charger reports (type, task, currents) and the profiles that fit.
 - The gear in the panel opens the charger's settings (sounds, backlight, screen timeout) and its **Bluetooth**: the

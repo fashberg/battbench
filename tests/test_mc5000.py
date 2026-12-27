@@ -4,6 +4,7 @@ rssdev10/skyrc-mc-rs, docs/PROTOCOL.md, with their checksums).
 Run: python -m unittest discover tests
 """
 import unittest
+from dataclasses import replace
 
 from battbench import mc5000
 from battbench.mc5000 import Program
@@ -189,6 +190,38 @@ class Duration(unittest.TestCase):
         self.assertFalse(mc5000.limit_short(Program(mode='Discharge', capacity=2000), 2000))
         self.assertFalse(mc5000.limit_short(Program(mode='Charge', chem='Eneloop', capacity=2000), 2000))
         self.assertFalse(mc5000.limit_short(Program(mode='Break in', capacity=2000), 2000))
+
+    def test_enough_limit(self):
+        self.assertEqual(mc5000.enough_limit(Program(), 2700), 3300)
+        self.assertEqual(mc5000.enough_limit(Program(chem='Eneloop'), 2000), 2000)
+        for chem in ('NiMH', 'Eneloop'):    # the smallest step without the warning
+            for mah in range(100, 12001, 50):
+                n = mc5000.enough_limit(Program(chem=chem), mah)
+                self.assertFalse(mc5000.limit_short(Program(chem=chem, capacity=n), mah), (chem, mah))
+                if n > 100:
+                    self.assertTrue(mc5000.limit_short(Program(chem=chem, capacity=n - 100), mah), (chem, mah))
+
+    def test_enough_time(self):
+        p = Program(mode='Charge', charge_ma=1000, capacity=3000, timer=120)
+        self.assertEqual(mc5000.time_state(p, 2500), 'short')
+        self.assertEqual(mc5000.time_state(replace(p, timer=150), 2500), 'below max')
+        self.assertEqual(mc5000.time_state(replace(p, timer=180), 2900), 'tight')
+        self.assertEqual(mc5000.enough_time(p, 2500), 180)
+        self.assertIsNone(mc5000.time_state(replace(p, timer=0), 2500))
+        self.assertEqual(mc5000.enough_time(replace(p, charge_ma=50), 2500), 0)     # 60 h: only without a limit
+        for chem in mc5000.CHEMISTRIES:
+            for mah in range(100, 5001, 100):
+                p = replace(mc5000.defaults(chem, 'Cycle'), timer=30)
+                t = mc5000.enough_time(p, mah)
+                self.assertIn(mc5000.time_state(replace(p, timer=t), mah), ('ok',) if t else (None,))
+
+    def test_fixed(self):
+        for p in (Program(charge_ma=9000), Program(mode='Cycle', discharge_ma=10, cycles=0), Program(capacity=50),
+                  Program(chem='NiZn', charge_mv=1200, discharge_mv=1600), Program(charge_mv=5000),
+                  Program(chem='NaIon', charge_mv=1900, discharge_mv=3500), Program(discharge_mv=0)):
+            self.assertTrue(p.problems())
+            self.assertEqual(mc5000.fixed(p).problems(), [], p)
+        self.assertEqual(mc5000.fixed(Program(capacity=0)), Program(capacity=0))    # nothing wrong: unchanged
 
 
 if __name__ == '__main__':

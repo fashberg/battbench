@@ -620,6 +620,14 @@
         <translation>Berechnung der Dauer</translation>
     </message>
     <message>
+        <source>Fix</source>
+        <translation>Korrigieren</translation>
+    </message>
+    <message>
+        <source>Set the capacity limit to {} mAh</source>
+        <translation>Kapazitätsgrenze auf {} mAh setzen</translation>
+    </message>
+    <message>
         <source>{} Copy</source>
         <translation>{} Kopie</translation>
     </message>
@@ -1714,6 +1722,14 @@
     <message>
         <source>disconnected</source>
         <translation>getrennt</translation>
+    </message>
+    <message>
+        <source>Set the time limit to {}</source>
+        <translation>Zeitgrenze auf {} setzen</translation>
+    </message>
+    <message>
+        <source>Switch the time limit off: the longest one is too short</source>
+        <translation>Zeitgrenze ausschalten: auch die längste ist zu kurz</translation>
     </message>
     <message>
         <source>Slot {}: a click chooses it, another click leaves it out again</source>

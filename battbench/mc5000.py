@@ -18,7 +18,7 @@ one packet per slot. The start command 93 of older captures does nothing on firm
 The mode byte of a program is the index in the chemistry's mode list (device_skyrc.MC5000_MODES), the same number
 the status answer reports. Nothing here is sent by itself: the GUI builds program / stop / settings packets on an
 explicit start, stop or save, and asks the read-only 5F / 96 for what it shows."""
-from dataclasses import asdict, astuple, dataclass, fields
+from dataclasses import asdict, astuple, dataclass, fields, replace
 
 from .i18n import QT_TRANSLATE_NOOP
 
@@ -198,10 +198,63 @@ def limit_short(p: Program, mah) -> bool:
             p.capacity * (1.2 if p.chem == 'Eneloop' else 1) < 1.2 * mah)
 
 
+def enough_limit(p: Program, mah) -> int:
+    """The smallest capacity limit (steps of 100 mAh, as the app) that is not limit_short for a battery of mah."""
+    percent = 100 if p.chem == 'Eneloop' else 120        # the charger adds the 20 % for Eneloop itself
+    return -(-mah * percent // 10000) * 100
+
+
 def timer_used(p: Program) -> bool:
     """The time limit applies: it counts from the start of the task, rests included, and stops the whole task. A
     break-in ignores it."""
     return p.timer > 0 and p.mode != 'Break in'
+
+
+def time_state(p: Program, mah=0):
+    """Is the time limit long enough, for a battery of mah and up to the capacity limit? 'short': it stops the task
+    before this battery is done, 'below max': before the longest duration, 'tight': little reserve, 'ok'; None = it
+    does not apply or nothing to compare it with."""
+    total, nominal = total_minutes(p), total_minutes(p, mah) if mah else None
+    if not timer_used(p) or total is None and nominal is None:
+        return None
+    if nominal is not None and p.timer < nominal:
+        return 'short'
+    if total is not None and p.timer < total:
+        return 'below max'
+    return 'tight' if p.timer < _with_reserve(p, total if nominal is None else nominal) else 'ok'
+
+
+def _with_reserve(p: Program, minutes):
+    """10 % more, 30 % for a lithium charge (its constant-voltage end runs at a lower current)."""
+    cv = CHEM[p.chem][3] > 0 and 'C' in phase_order(p)
+    return round(minutes * (1.3 if cv else 1.1), 3)
+
+
+def enough_time(p: Program, mah=0) -> int:
+    """The smallest time limit the app offers for which time_state is 'ok'; 0 (off) if none is long enough."""
+    return next((t for t in choices('timer', p.chem) if t and time_state(replace(p, timer=t), mah) == 'ok'), 0)
+
+
+def fixed(p: Program) -> Program:
+    """The program with the values problems() complains about moved into the allowed range; voltages that do not fit
+    each other: the battery type's defaults."""
+    def clamp(v, lo, hi):
+        return max(lo, min(hi, v))
+    q = replace(p, cycles=clamp(p.cycles, 1, 99))
+    if p.mode != 'Discharge':
+        q.charge_ma = clamp(p.charge_ma, 50, 5000)
+    if p.mode != 'Charge':
+        q.discharge_ma = clamp(p.discharge_ma, 50, 2000)
+    if p.capacity:
+        q.capacity = clamp(p.capacity, 100, 50000)
+    _modes, charge_mv, discharge_mv, _storage = CHEM[p.chem]
+    if not 0 < q.charge_mv <= 4400:
+        q.charge_mv = charge_mv
+    if not 0 < q.discharge_mv < q.charge_mv:
+        q.discharge_mv = discharge_mv
+        if discharge_mv >= q.charge_mv:
+            q.charge_mv = charge_mv
+    return q
 
 
 def defaults(chem: str, mode='Charge', eneloop=0) -> Program:
